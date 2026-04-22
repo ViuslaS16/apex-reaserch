@@ -589,9 +589,21 @@ document.addEventListener('DOMContentLoaded', () => {
     progress.style.width = Math.round((filled/total)*100) + '%';
   }
 
-  function updateCount() {
-    const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
-    countBadge.textContent = responses.length === 1 ? '1 response' : `${responses.length} responses`;
+  async function updateCount() {
+    try {
+      const { count, error } = await supabase
+        .from('apex_responses')
+        .select('*', { count: 'exact', head: true });
+      if (!error && count !== null) {
+        countBadge.textContent = count === 1 ? '1 response' : `${count} responses`;
+      } else {
+        const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
+        countBadge.textContent = responses.length === 1 ? '1 response' : `${responses.length} responses`;
+      }
+    } catch (e) {
+      const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
+      countBadge.textContent = responses.length === 1 ? '1 response' : `${responses.length} responses`;
+    }
   }
 
   // Style radio selections
@@ -669,42 +681,73 @@ document.addEventListener('DOMContentLoaded', () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  exportBtn.addEventListener('click', () => {
+  exportBtn.addEventListener('click', async () => {
     const pwd = prompt('Enter password to export CSV:');
     if (pwd !== 'V_Siri@2006') {
       if (pwd !== null) alert('Incorrect password');
       return;
     }
-    const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
-    if (!responses.length) {
-      alert('No responses yet');
-      return;
+    const originalText = exportBtn.innerHTML;
+    exportBtn.textContent = 'Exporting...';
+    try {
+      const { data: responses, error } = await supabase
+        .from('apex_responses')
+        .select('*')
+        .order('timestamp', { ascending: false });
+        
+      if (error) throw error;
+      
+      if (!responses || !responses.length) {
+        alert('No responses yet in database.');
+        exportBtn.innerHTML = originalText;
+        return;
+      }
+      
+      const headers = Object.keys(responses[0]);
+      const csv = [headers.join(',')].concat(
+        responses.map(r => headers.map(h => `"${String(r[h] || '').replace(/"/g, '""')}"`).join(','))
+      ).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `apex-series-research-${new Date().toISOString().slice(0,10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error(e);
+      alert('Error fetching from database.');
+    } finally {
+      exportBtn.innerHTML = originalText;
     }
-    const headers = Object.keys(responses[0]);
-    const csv = [headers.join(',')].concat(
-      responses.map(r => headers.map(h => `"${String(r[h] || '').replace(/"/g, '""')}"`).join(','))
-    ).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `apex-series-research-${new Date().toISOString().slice(0,10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   });
 
-  clearBtn.addEventListener('click', () => {
+  clearBtn.addEventListener('click', async () => {
     const pwd = prompt('Enter password to clear data:');
     if (pwd !== 'V_Siri@2006') {
       if (pwd !== null) alert('Incorrect password');
       return;
     }
-    if (confirm('Delete all saved responses from this browser?')) {
-      localStorage.removeItem('apexResponses');
-      updateCount();
-      alert('Data cleared');
+    if (confirm('Delete all saved responses from the database? This cannot be undone.')) {
+      clearBtn.textContent = 'Clearing...';
+      try {
+        const { error } = await supabase
+          .from('apex_responses')
+          .delete()
+          .not('timestamp', 'is', null);
+          
+        if (error) throw error;
+        localStorage.removeItem('apexResponses');
+        updateCount();
+        alert('All data cleared successfully.');
+      } catch (e) {
+        console.error(e);
+        alert('Error clearing data from database.');
+      } finally {
+        clearBtn.textContent = 'Clear data';
+      }
     }
   });
 
