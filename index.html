@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Apex Series — 3-minute research</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { -webkit-tap-highlight-color: transparent; }
+  body { font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  input, select, textarea, button { font-size: 16px; }
+  input[type="radio"] { accent-color: #000; }
+  .drag-handle:active { cursor: grabbing; }
+</style>
+</head>
+<body class="bg-white text-neutral-900 antialiased">
+  <div class="fixed top-0 left-0 right-0 h-[3px] bg-neutral-100 z-50">
+    <div id="progress" class="h-full bg-neutral-900 transition-all duration-500 ease-out" style="width:0%"></div>
+  </div>
+
+  <main class="min-h-screen">
+    <div class="max-w-[640px] mx-auto px-5 pt-14 pb-28">
+      <header class="mb-10">
+        <div class="inline-flex items-center gap-2 mb-6">
+          <div class="w-8 h-8 rounded-full bg-neutral-900 flex items-center justify-center">
+            <span class="text-white text-[11px] font-semibold tracking-widest">APX</span>
+          </div>
+          <span class="text-[12px] uppercase tracking-widest text-neutral-500 font-medium">Research</span>
+        </div>
+        <h1 class="text-[32px] leading-[1.1] font-semibold tracking-tight mb-3">Apex Series — 3-minute research</h1>
+        <p class="text-[16px] leading-relaxed text-neutral-600 mb-2">Help shape a Sri Lankan limited series. No spam.</p>
+        <p class="text-[14px] leading-relaxed text-neutral-500 italic">All data is only used for a research purpose and there will be no exposure of personal information.</p>
+      </header>
+
+      <form id="researchForm" class="space-y-10" novalidate>
+        <!-- 1 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-3 text-neutral-900">1. Name <span class="text-neutral-400 font-normal">(Optional)</span></label>
+          <input type="text" name="name" autocomplete="name" placeholder="Your name" class="w-full h-[52px] px-4 bg-white border border-neutral-300 rounded-2xl outline-none focus:border-neutral-900 focus:ring-4 focus:ring-neutral-900/5 transition placeholder:text-neutral-400">
+        </div>
+
+        <!-- 2 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-3">2. Role <span class="text-neutral-400">*</span></label>
+          <select name="role" required class="w-full h-[52px] px-4 bg-white border border-neutral-300 rounded-2xl outline-none focus:border-neutral-900 focus:ring-4 focus:ring-neutral-900/5 transition appearance-none">
+            <option value="" disabled selected>Select your role</option>
+            <option>Founder/CEO</option>
+            <option>Lawyer/Partner</option>
+            <option>Creative/Designer</option>
+            <option>Finance</option>
+            <option>Software Engineer/Developer</option>
+            <option>Marketing/Sales</option>
+            <option>Student</option>
+            <option>Manager/Director</option>
+            <option>Other</option>
+          </select>
+        </div>
+
+        <!-- 3 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">3. Last premium tee price <span class="text-neutral-400">*</span></legend>
+          <div class="grid gap-2.5">
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="lastPrice" value="Under 10k LKR" required class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Under 10k LKR</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="lastPrice" value="10-20k" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">10-20k LKR</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="lastPrice" value="20-35k" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">20-35k LKR</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="lastPrice" value="35-50k" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">35-50k LKR</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="lastPrice" value="50k+" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">50k+ LKR</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 4 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-1">4. What matters most</label>
+          <p class="text-[13px] text-neutral-500 mb-3">Drag to rank — top is #1</p>
+          <ul id="rankList" class="space-y-2.5">
+            <li data-value="Fabric quality" class="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-2xl">
+              <div class="flex items-center gap-3">
+                <span class="w-6 h-6 rounded-full bg-neutral-100 text-[12px] flex items-center justify-center font-medium rank-num text-neutral-900">1</span>
+                <span class="text-[15px] font-medium text-neutral-900">Fabric quality</span>
+              </div>
+              <div class="flex gap-1.5">
+                <button type="button" class="move-up w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="move-down w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+            </li>
+            <li data-value="Perfect fit" class="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-2xl">
+              <div class="flex items-center gap-3">
+                <span class="w-6 h-6 rounded-full bg-neutral-100 text-[12px] flex items-center justify-center font-medium rank-num text-neutral-900">2</span>
+                <span class="text-[15px] font-medium text-neutral-900">Perfect fit</span>
+              </div>
+              <div class="flex gap-1.5">
+                <button type="button" class="move-up w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="move-down w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+            </li>
+            <li data-value="Brand name" class="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-2xl">
+              <div class="flex items-center gap-3">
+                <span class="w-6 h-6 rounded-full bg-neutral-100 text-[12px] flex items-center justify-center font-medium rank-num text-neutral-900">3</span>
+                <span class="text-[15px] font-medium text-neutral-900">Brand name</span>
+              </div>
+              <div class="flex gap-1.5">
+                <button type="button" class="move-up w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="move-down w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+            </li>
+            <li data-value="Story/provenance" class="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-2xl">
+              <div class="flex items-center gap-3">
+                <span class="w-6 h-6 rounded-full bg-neutral-100 text-[12px] flex items-center justify-center font-medium rank-num text-neutral-900">4</span>
+                <span class="text-[15px] font-medium text-neutral-900">Story/provenance</span>
+              </div>
+              <div class="flex gap-1.5">
+                <button type="button" class="move-up w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="move-down w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+            </li>
+            <li data-value="Scarcity" class="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-2xl">
+              <div class="flex items-center gap-3">
+                <span class="w-6 h-6 rounded-full bg-neutral-100 text-[12px] flex items-center justify-center font-medium rank-num text-neutral-900">5</span>
+                <span class="text-[15px] font-medium text-neutral-900">Scarcity</span>
+              </div>
+              <div class="flex gap-1.5">
+                <button type="button" class="move-up w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="move-down w-8 h-8 flex items-center justify-center bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- 5 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">5. Reaction to 50 units only <span class="text-neutral-400">*</span></legend>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="reaction50" value="Very interesting" required class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Very interesting</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="reaction50" value="Somewhat" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Somewhat</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="reaction50" value="Gimmicky" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Gimmicky</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="reaction50" value="Don't care" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Don't care</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 6 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">6. NFC tap to prove authenticity <span class="text-neutral-400">*</span></legend>
+          <div class="grid gap-2.5">
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="nfc" value="Adds real value" required class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Adds real value</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="nfc" value="Nice to have" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Nice to have</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="nfc" value="Don't care" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Don't care</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 7 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">7. Would you feel pressure to complete a series? <span class="text-neutral-400">*</span></legend>
+          <div class="grid grid-cols-3 gap-2.5">
+            <label class="flex flex-col items-center justify-center gap-2 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="pressure" value="Yes" required class="w-5 h-5">
+              <span class="text-[15px]">Yes</span>
+            </label>
+            <label class="flex flex-col items-center justify-center gap-2 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="pressure" value="Maybe" class="w-5 h-5">
+              <span class="text-[15px]">Maybe</span>
+            </label>
+            <label class="flex flex-col items-center justify-center gap-2 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="pressure" value="No" class="w-5 h-5">
+              <span class="text-[15px]">No</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 8 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">8. Price you'd pay for Chapter 1 <span class="text-neutral-400">*</span></legend>
+          <div class="grid grid-cols-3 gap-2.5">
+            <label class="flex items-center justify-center p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.98] transition relative">
+              <input type="radio" name="priceChapter1" value="25k" required class="absolute opacity-0">
+              <span class="text-[15px] font-medium">25k</span>
+            </label>
+            <label class="flex items-center justify-center p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.98] transition relative">
+              <input type="radio" name="priceChapter1" value="35k" class="absolute opacity-0">
+              <span class="text-[15px] font-medium">35k</span>
+            </label>
+            <label class="flex items-center justify-center p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.98] transition relative">
+              <input type="radio" name="priceChapter1" value="45k" class="absolute opacity-0">
+              <span class="text-[15px] font-medium">45k</span>
+            </label>
+            <label class="flex items-center justify-center p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.98] transition relative col-span-1">
+              <input type="radio" name="priceChapter1" value="55k+" class="absolute opacity-0">
+              <span class="text-[15px] font-medium">55k+</span>
+            </label>
+            <label class="flex items-center justify-center p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.98] transition relative col-span-2">
+              <input type="radio" name="priceChapter1" value="Wouldn't buy" class="absolute opacity-0">
+              <span class="text-[15px]">Wouldn't buy</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 9 -->
+        <fieldset>
+          <legend class="block text-[14px] font-medium mb-3">9. Founder's Pass — Chapters 1-3 for 99k upfront <span class="text-neutral-400">*</span></legend>
+          <div class="grid gap-2.5">
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="foundersPass" value="Yes" required class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Yes</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="foundersPass" value="Maybe - need to see sample" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Maybe - need to see sample</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="foundersPass" value="Maybe - price too high" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">Maybe - price too high</span>
+            </label>
+            <label class="flex items-center gap-3 p-4 border border-neutral-200 rounded-2xl cursor-pointer hover:border-neutral-300 active:scale-[0.99] transition">
+              <input type="radio" name="foundersPass" value="No" class="w-5 h-5 shrink-0">
+              <span class="text-[15px]">No</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 10 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-3">10. What would make you regret buying?</label>
+          <textarea name="regret" rows="3" placeholder="e.g., shrinks, logo peels, poor service..." class="w-full px-4 py-3.5 bg-white border border-neutral-300 rounded-2xl outline-none focus:border-neutral-900 focus:ring-4 focus:ring-neutral-900/5 transition placeholder:text-neutral-400 resize-none"></textarea>
+        </div>
+
+        <!-- 11 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-3">11. Who else should I talk to?</label>
+          <input type="text" name="referral" placeholder="Name or Instagram @handle" class="w-full h-[52px] px-4 bg-white border border-neutral-300 rounded-2xl outline-none focus:border-neutral-900 focus:ring-4 focus:ring-neutral-900/5 transition placeholder:text-neutral-400">
+        </div>
+
+        <!-- 12 -->
+        <div>
+          <label class="block text-[14px] font-medium mb-3">12. WhatsApp for early access <span class="text-neutral-400 font-normal">(Optional)</span></label>
+          <input type="tel" name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="+94 7X XXX XXXX" class="w-full h-[52px] px-4 bg-white border border-neutral-300 rounded-2xl outline-none focus:border-neutral-900 focus:ring-4 focus:ring-neutral-900/5 transition placeholder:text-neutral-400">
+          <p class="text-[12px] text-neutral-500 mt-2">Only for Chapter 1 drop. No spam, ever.</p>
+        </div>
+
+        <div class="pt-4">
+          <button type="submit" class="w-full h-[56px] bg-neutral-900 text-white rounded-2xl font-medium text-[16px] hover:bg-black active:scale-[0.99] transition flex items-center justify-center gap-2">
+            Submit research
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+          </button>
+          <p class="text-center text-[12px] text-neutral-500 mt-3">Takes ~180 seconds • Stored locally on this device</p>
+        </div>
+      </form>
+
+      <div id="thankyou" class="hidden">
+        <div class="text-center py-16">
+          <div class="w-16 h-16 rounded-full bg-neutral-900 mx-auto flex items-center justify-center mb-6">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
+          </div>
+          <h2 class="text-[28px] font-semibold mb-3">Thank you</h2>
+          <p class="text-neutral-600 mb-2">Your response is saved.</p>
+          <p class="text-[14px] text-neutral-500 mb-10">We'll WhatsApp you when Chapter 1 is ready.</p>
+          <button id="newResponse" class="h-[48px] px-6 bg-white border border-neutral-300 rounded-2xl font-medium text-[14px] hover:border-neutral-900 transition">Submit another response</button>
+        </div>
+      </div>
+
+      <div class="mt-16 pt-8 border-t border-neutral-200 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <button id="exportBtn" class="h-[40px] px-4 bg-neutral-50 hover:bg-neutral-100 border border-neutral-200 rounded-xl text-[13px] font-medium transition flex items-center gap-1.5">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            Export CSV
+          </button>
+          <button id="clearBtn" class="h-[40px] px-4 text-[13px] font-medium text-neutral-500 hover:text-red-600 transition">Clear data</button>
+        </div>
+        <span id="countBadge" class="text-[12px] text-neutral-500">0 responses</span>
+      </div>
+    </div>
+  </main>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const form = document.getElementById('researchForm');
+  const progress = document.getElementById('progress');
+  const thankyou = document.getElementById('thankyou');
+  const rankList = document.getElementById('rankList');
+  const exportBtn = document.getElementById('exportBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const countBadge = document.getElementById('countBadge');
+  const newResponseBtn = document.getElementById('newResponse');
+
+  const supabaseUrl = 'https://nybbdgmkqorxiaqizkqd.supabase.co';
+  const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im55YmJkZ21rcW9yeGlhcWl6a3FkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4NjAxODAsImV4cCI6MjA5MjQzNjE4MH0.iUYNYxc73pj3-AbS8vUo0d9jpHg9Q2CpV91Tn0rIR_E';
+  const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+
+  // Ranking buttons logic
+  rankList.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    
+    const li = btn.closest('li');
+    if (btn.classList.contains('move-up')) {
+      const prev = li.previousElementSibling;
+      if (prev) rankList.insertBefore(li, prev);
+    } else if (btn.classList.contains('move-down')) {
+      const next = li.nextElementSibling;
+      if (next) rankList.insertBefore(next, li);
+    }
+    updateRankNumbers();
+  });
+
+  function updateRankNumbers() {
+    const items = document.querySelectorAll('#rankList li');
+    items.forEach((el, i) => {
+      el.querySelector('.rank-num').textContent = i + 1;
+      
+      const upBtn = el.querySelector('.move-up');
+      const downBtn = el.querySelector('.move-down');
+      
+      if (upBtn) upBtn.disabled = (i === 0);
+      if (downBtn) downBtn.disabled = (i === items.length - 1);
+    });
+    updateProgress();
+  }
+
+  function getRankOrder() {
+    return Array.from(rankList.querySelectorAll('li')).map(li => li.dataset.value);
+  }
+
+  function updateProgress() {
+    const required = ['role','lastPrice','reaction50','nfc','pressure','priceChapter1','foundersPass'];
+    let filled = 0;
+    required.forEach(name => {
+      const el = form.elements[name];
+      if (el && el.value && el.value.trim()) filled++;
+    });
+    // ranking always counts
+    filled += 1;
+    const total = required.length + 1;
+    progress.style.width = Math.round((filled/total)*100) + '%';
+  }
+
+  function updateCount() {
+    const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
+    countBadge.textContent = responses.length === 1 ? '1 response' : `${responses.length} responses`;
+  }
+
+  // Style radio selections
+  form.addEventListener('change', (e) => {
+    if (e.target.type === 'radio') {
+      const name = e.target.name;
+      document.querySelectorAll(`input[name="${name}"]`).forEach(r => {
+        r.closest('label').classList.toggle('border-neutral-900', r.checked);
+        r.closest('label').classList.toggle('bg-neutral-50', r.checked);
+        r.closest('label').classList.toggle('border-neutral-200', !r.checked);
+      });
+    }
+    updateProgress();
+  });
+
+  form.addEventListener('input', updateProgress);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!form.checkValidity()) {
+      form.reportValidity();
+      return;
+    }
+
+    const data = {
+      timestamp: new Date().toISOString(),
+      name: form.name.value.trim(),
+      role: form.role.value,
+      last_premium_tee_price: form.lastPrice.value,
+      ranking_1to5: getRankOrder().join(' > '),
+      reaction_50_units: form.reaction50.value,
+      nfc_value: form.nfc.value,
+      series_pressure: form.pressure.value,
+      chapter1_price: form.priceChapter1.value,
+      founders_pass_99k: form.foundersPass.value,
+      regret_reason: form.regret.value.trim(),
+      referral: form.referral.value.trim(),
+      whatsapp: form.whatsapp.value.trim()
+    };
+
+    const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
+    responses.push(data);
+    localStorage.setItem('apexResponses', JSON.stringify(responses));
+
+    // Save to Supabase
+    try {
+      const { error } = await supabase
+        .from('apex_responses')
+        .insert([data]);
+      
+      if (error) {
+        console.error('Error saving to Supabase:', error);
+      }
+    } catch (err) {
+      console.error('Network error saving to Supabase:', err);
+    }
+
+    progress.style.width = '100%';
+    form.classList.add('hidden');
+    thankyou.classList.remove('hidden');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    updateCount();
+  });
+
+  newResponseBtn.addEventListener('click', () => {
+    form.reset();
+    document.querySelectorAll('#researchForm label').forEach(l => {
+      l.classList.remove('border-neutral-900','bg-neutral-50');
+      l.classList.add('border-neutral-200');
+    });
+    form.classList.remove('hidden');
+    thankyou.classList.add('hidden');
+    progress.style.width = '0%';
+    updateProgress();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  exportBtn.addEventListener('click', () => {
+    const pwd = prompt('Enter password to export CSV:');
+    if (pwd !== 'V_Siri@2006') {
+      if (pwd !== null) alert('Incorrect password');
+      return;
+    }
+    const responses = JSON.parse(localStorage.getItem('apexResponses') || '[]');
+    if (!responses.length) {
+      alert('No responses yet');
+      return;
+    }
+    const headers = Object.keys(responses[0]);
+    const csv = [headers.join(',')].concat(
+      responses.map(r => headers.map(h => `"${String(r[h] || '').replace(/"/g, '""')}"`).join(','))
+    ).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `apex-series-research-${new Date().toISOString().slice(0,10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    const pwd = prompt('Enter password to clear data:');
+    if (pwd !== 'V_Siri@2006') {
+      if (pwd !== null) alert('Incorrect password');
+      return;
+    }
+    if (confirm('Delete all saved responses from this browser?')) {
+      localStorage.removeItem('apexResponses');
+      updateCount();
+      alert('Data cleared');
+    }
+  });
+
+  updateCount();
+  updateRankNumbers();
+});
+</script>
+</body>
+</html>
